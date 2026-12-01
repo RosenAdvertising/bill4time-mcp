@@ -97,16 +97,16 @@ The server registers 59 tools, all of them read-only.
 
 The server also registers three prompts and three resources.
 
-| Prompt | What it does |
-| --- | --- |
+| Prompt                   | What it does                                                                                              |
+| ------------------------ | --------------------------------------------------------------------------------------------------------- |
 | `client_billing_summary` | Builds the full billing picture for one client: projects, time, invoices and payments. Takes `client_id`. |
-| `trust_account_review` | Reviews a client's trust accounting records for compliance. Takes `client_id`. |
-| `unbilled_time_report` | Reports unbilled time entries for a date range. Takes `start_date` and `end_date`. |
+| `trust_account_review`   | Reviews a client's trust accounting records for compliance. Takes `client_id`.                            |
+| `unbilled_time_report`   | Reports unbilled time entries for a date range. Takes `start_date` and `end_date`.                        |
 
-| Resource | What it provides |
-| --- | --- |
-| `bill4time://active_clients` | Active clients. |
-| `bill4time://users` | Bill4Time users (the timekeeper list). |
+| Resource                     | What it provides                                                      |
+| ---------------------------- | --------------------------------------------------------------------- |
+| `bill4time://active_clients` | Active clients.                                                       |
+| `bill4time://users`          | Bill4Time users (the timekeeper list).                                |
 | `bill4time://security-notes` | Security notes for the server, including the API key in the URL path. |
 
 ## Requirements
@@ -147,10 +147,10 @@ Server messages that say to run `bill4time-mcp-setup` mean `uv run bill4time-mcp
 
 The server reads these variables, which you can also set in its environment:
 
-| Variable | Required | Default | Purpose |
-| --- | --- | --- | --- |
-| `BILL4TIME_API_KEY` | Yes (saved by setup) | Credential store | Bill4Time API key. |
-| `BILL4TIME_MCP_USE_KEYRING` | No | `1` | Set to `0` to skip the operating system keyring and use the environment and the `.env` file fallback. |
+| Variable                    | Required             | Default          | Purpose                                                                                               |
+| --------------------------- | -------------------- | ---------------- | ----------------------------------------------------------------------------------------------------- |
+| `BILL4TIME_API_KEY`         | Yes (saved by setup) | Credential store | Bill4Time API key.                                                                                    |
+| `BILL4TIME_MCP_USE_KEYRING` | No                   | `1`              | Set to `0` to skip the operating system keyring and use the environment and the `.env` file fallback. |
 
 ### Credential storage
 
@@ -191,7 +191,13 @@ Add the server to Claude Desktop's configuration file (`~/Library/Application Su
   "mcpServers": {
     "bill4time": {
       "command": "uv",
-      "args": ["run", "--locked", "--directory", "/absolute/path/to/bill4time-mcp", "bill4time-mcp"]
+      "args": [
+        "run",
+        "--locked",
+        "--directory",
+        "/absolute/path/to/bill4time-mcp",
+        "bill4time-mcp"
+      ]
     }
   }
 }
@@ -205,13 +211,13 @@ Stdio is the default. Set `BILL4TIME_MCP_TRANSPORT=streamable-http` to serve the
 
 > **Security: this endpoint has no authentication and no TLS.** Anyone who can reach the port can run every tool with this server's vendor credentials. Keep the default loopback bind (`127.0.0.1`), or put the server behind an authenticating TLS proxy on a private network. `BILL4TIME_MCP_ALLOWED_HOSTS` and `BILL4TIME_MCP_ALLOWED_ORIGINS` protect against browser DNS rebinding, not against direct callers. A proxy in front of it needs connection and idle timeouts: a legacy-style `GET /mcp` with `Accept: text/event-stream` holds a stream open until the client disconnects.
 
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `BILL4TIME_MCP_TRANSPORT` | `stdio` | `stdio` or `streamable-http`. |
-| `BILL4TIME_MCP_HOST` | `127.0.0.1` | Bind address. `127.0.0.1`, `localhost` and `::1` use the SDK's built-in Host and Origin checks; any other value requires `BILL4TIME_MCP_ALLOWED_HOSTS`. |
-| `PORT` | `8080` | Port; must be an integer. |
-| `BILL4TIME_MCP_ALLOWED_HOSTS` | unset | Comma-separated `Host` header values accepted on a non-loopback bind, such as `mcp.example.com:8080` or `mcp.example.com:*`. |
-| `BILL4TIME_MCP_ALLOWED_ORIGINS` | unset | Comma-separated `Origin` values accepted on a non-loopback bind, such as `https://client.example.com`. Requests without an `Origin` header are accepted. |
+| Variable                        | Default     | Purpose                                                                                                                                                  |
+| ------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BILL4TIME_MCP_TRANSPORT`       | `stdio`     | `stdio` or `streamable-http`.                                                                                                                            |
+| `BILL4TIME_MCP_HOST`            | `127.0.0.1` | Bind address. `127.0.0.1`, `localhost` and `::1` use the SDK's built-in Host and Origin checks; any other value requires `BILL4TIME_MCP_ALLOWED_HOSTS`.  |
+| `PORT`                          | `8080`      | Port; must be an integer.                                                                                                                                |
+| `BILL4TIME_MCP_ALLOWED_HOSTS`   | unset       | Comma-separated `Host` header values accepted on a non-loopback bind, such as `mcp.example.com:8080` or `mcp.example.com:*`.                             |
+| `BILL4TIME_MCP_ALLOWED_ORIGINS` | unset       | Comma-separated `Origin` values accepted on a non-loopback bind, such as `https://client.example.com`. Requests without an `Origin` header are accepted. |
 
 Bill4Time credentials come from the same configuration as stdio (see [Configuration](#configuration)), never from the request.
 
@@ -225,18 +231,18 @@ Point the MCP client at `http://127.0.0.1:8080/mcp`.
 
 A failed tool call returns an MCP error result (`isError`). Expected failures return a fixed message prefixed with `Error executing tool` and the tool name, for example "Error executing tool list_clients: Bill4Time resource was not found. Check the requested record." The server never passes a Bill4Time response body, a request URL or the API key back to the client.
 
-| Situation | What the tool returns |
-| --- | --- |
-| API key missing | "Missing BILL4TIME_API_KEY. Set it or run bill4time-mcp-setup. Restart the MCP server after setup." |
-| HTTP 401 | "Bill4Time authorization was rejected or expired. Reauthorize with bill4time-mcp-setup." |
-| HTTP 403 | "Bill4Time access denied: the connected account lacks permission for this action (or the authorization expired; re-run bill4time-mcp-setup if so)." |
-| HTTP 404, or a `get_` tool that finds no matching record | "Bill4Time resource was not found. Check the requested record." |
-| HTTP 429 | "Bill4Time rate limit reached. Retry after N seconds." where N comes from the `Retry-After` header, or "Retry later." when the header is missing or unusable. |
-| Any other error status, or a redirect | "Bill4Time returned HTTP 500: server error" (the status varies). The reason after the colon comes from a fixed list: invalid API key, authorization rejected, access denied, resource not found, rate limit reached, service temporarily unavailable, server error, or request failed. |
-| Timeout or connection failure | "Bill4Time read failed because the connection timed out or was unavailable. Check the connection and retry." |
-| Response that is not JSON | "Bill4Time returned an unreadable response. Try again later." |
-| Invalid arguments | A message such as "Argument top must be an integer from 1 to 200." or "Argument start_date must use YYYY-MM-DD format." |
-| Anything else | "Error executing tool list_clients" (the tool name) with no detail. |
+| Situation                                                | What the tool returns                                                                                                                                                                                                                                                                  |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| API key missing                                          | "Missing BILL4TIME_API_KEY. Set it or run bill4time-mcp-setup. Restart the MCP server after setup."                                                                                                                                                                                    |
+| HTTP 401                                                 | "Bill4Time authorization was rejected or expired. Reauthorize with bill4time-mcp-setup."                                                                                                                                                                                               |
+| HTTP 403                                                 | "Bill4Time access denied: the connected account lacks permission for this action (or the authorization expired; re-run bill4time-mcp-setup if so)."                                                                                                                                    |
+| HTTP 404, or a `get_` tool that finds no matching record | "Bill4Time resource was not found. Check the requested record."                                                                                                                                                                                                                        |
+| HTTP 429                                                 | "Bill4Time rate limit reached. Retry after N seconds." where N comes from the `Retry-After` header, or "Retry later." when the header is missing or unusable.                                                                                                                          |
+| Any other error status, or a redirect                    | "Bill4Time returned HTTP 500: server error" (the status varies). The reason after the colon comes from a fixed list: invalid API key, authorization rejected, access denied, resource not found, rate limit reached, service temporarily unavailable, server error, or request failed. |
+| Timeout or connection failure                            | "Bill4Time read failed because the connection timed out or was unavailable. Check the connection and retry."                                                                                                                                                                           |
+| Response that is not JSON                                | "Bill4Time returned an unreadable response. Try again later."                                                                                                                                                                                                                          |
+| Invalid arguments                                        | A message such as "Argument top must be an integer from 1 to 200." or "Argument start_date must use YYYY-MM-DD format."                                                                                                                                                                |
+| Anything else                                            | "Error executing tool list_clients" (the tool name) with no detail.                                                                                                                                                                                                                    |
 
 Every Bill4Time request has a 30-second timeout. The server does not retry failed requests and does not follow redirects. A failed resource read returns the same fixed messages, "Bill4Time resource was not found." for an unknown resource and "Error reading resource" for an unexpected failure.
 

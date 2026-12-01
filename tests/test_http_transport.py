@@ -256,7 +256,9 @@ def test_tools_list_matches_stdio_and_requests_are_sessionless() -> None:
 _CONNECTION_STATE_SENTINEL = "bill4time-request-state"
 
 
-def test_each_request_gets_a_fresh_connection_state() -> None:
+def test_each_request_gets_a_fresh_connection_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Two POSTs must not share Connection.state or a sentinel written into it."""
     observed: list[tuple[int, bool]] = []
     original = Connection.from_envelope.__func__
@@ -268,20 +270,17 @@ def test_each_request_gets_a_fresh_connection_state() -> None:
         observed.append((id(connection.state), leaked))
         return connection
 
-    Connection.from_envelope = classmethod(observe)  # type: ignore[method-assign]
-    try:
+    monkeypatch.setattr(Connection, "from_envelope", classmethod(observe))
 
-        async def two_requests() -> None:
-            app = server.create_serve_app()
-            async with _http_client(app) as client:
-                first = await _post(client, "tools/list", request_id=1)
-                second = await _post(client, "tools/list", request_id=2)
-            assert first.status_code == 200, first.text
-            assert second.status_code == 200, second.text
+    async def two_requests() -> None:
+        app = server.create_serve_app()
+        async with _http_client(app) as client:
+            first = await _post(client, "tools/list", request_id=1)
+            second = await _post(client, "tools/list", request_id=2)
+        assert first.status_code == 200, first.text
+        assert second.status_code == 200, second.text
 
-        asyncio.run(two_requests())
-    finally:
-        Connection.from_envelope = classmethod(original)
+    asyncio.run(two_requests())
 
     assert len(observed) == 2, observed
     state_ids = [state_id for state_id, _leaked in observed]
