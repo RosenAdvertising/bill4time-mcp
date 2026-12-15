@@ -74,7 +74,7 @@ def test_vendor_error_reason_uses_allowlist_and_falls_back_safely() -> None:
     client.session = cast(requests.Session, ErrorSession())
     client._api_url = "https://example.invalid/keyed-secret/v1"
 
-    with pytest.raises(SafeToolFailure, match="HTTP 500: request failed") as raised:
+    with pytest.raises(SafeToolFailure, match=r"HTTP 500 \(request failed\)") as raised:
         client.list_clients()
     assert "customer@example.invalid" not in str(raised.value)
     assert "private-secret" not in str(raised.value)

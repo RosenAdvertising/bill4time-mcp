@@ -43,46 +43,69 @@ def dispatch(name="list_clients", arguments=None):
             302,
             {"message": PRIVATE},
             None,
-            "Bill4Time returned HTTP 302: request failed",
+            "UPSTREAM_ERROR: Bill4Time returned HTTP 302 (request failed). Retry later.",
+        ),
+        (
+            400,
+            {"code": PRIVATE},
+            None,
+            "VALIDATION_ERROR: Bill4Time rejected the request. Check the filter and arguments.",
         ),
         (
             401,
             {"message": PRIVATE},
             None,
-            "Bill4Time authorization was rejected or expired. Reauthorize with bill4time-mcp-setup.",
+            "AUTH_FAILED: Bill4Time authorization was rejected or expired. Reauthorize with bill4time-mcp-setup.",
         ),
         (
             403,
             {"message": PRIVATE},
             None,
-            "Bill4Time access denied: the connected account lacks permission for this action (or the authorization expired; re-run bill4time-mcp-setup if so).",
+            "PERMISSION_DENIED: Bill4Time denied access. Check the connected account's permissions.",
         ),
         (
             404,
             {"message": PRIVATE},
             None,
-            "Bill4Time resource was not found. Check the requested record.",
+            "NOT_FOUND: Bill4Time resource was not found. Check the requested record.",
         ),
         (
-            500,
-            {"code": "service_unavailable", "message": PRIVATE},
+            405,
+            {"message": PRIVATE},
             None,
-            "Bill4Time returned HTTP 500: service temporarily unavailable",
+            "UNSUPPORTED: Bill4Time does not support this request. Check the available tools.",
         ),
-        (400, {"code": PRIVATE}, None, "Bill4Time returned HTTP 400: request failed"),
+        (
+            408,
+            {"message": PRIVATE},
+            None,
+            "TIMEOUT: The Bill4Time request timed out. Retry later.",
+        ),
+        (
+            409,
+            {"message": PRIVATE},
+            None,
+            "CONFLICT: Bill4Time reported a conflict. Refresh the record and retry.",
+        ),
         (
             429,
             {"message": PRIVATE},
             "300",
-            "Bill4Time rate limit reached. Retry after 300 seconds.",
+            "RATE_LIMITED: Bill4Time rate limit reached. Retry after 300 seconds.",
         ),
         (
             429,
             {"message": PRIVATE},
             PRIVATE,
-            "Bill4Time rate limit reached. Retry later.",
+            "RATE_LIMITED: Bill4Time rate limit reached. Retry later.",
         ),
-        (429, {}, "-3", "Bill4Time rate limit reached. Retry later."),
+        (429, {}, "-3", "RATE_LIMITED: Bill4Time rate limit reached. Retry later."),
+        (
+            500,
+            {"code": "service_unavailable", "message": PRIVATE},
+            None,
+            "UPSTREAM_ERROR: Bill4Time returned HTTP 500 (service temporarily unavailable). Retry later.",
+        ),
     ],
 )
 def test_real_client_failures_are_safe_mcp_errors(
@@ -95,9 +118,7 @@ def test_real_client_failures_are_safe_mcp_errors(
     with caplog.at_level(logging.INFO):
         result = dispatch()
     assert result["isError"] is True
-    assert (
-        result["content"][0]["text"] == f"Error executing tool list_clients: {message}"
-    )
+    assert result["content"][0]["text"] == message
     assert PRIVATE not in str(result) + caplog.text
     assert issubclass(SafeToolFailure, ToolError)
 
@@ -109,7 +130,7 @@ def test_missing_configuration_uses_actual_constructor(monkeypatch):
     assert result["isError"] is True
     assert (
         result["content"][0]["text"]
-        == "Error executing tool list_clients: Missing BILL4TIME_API_KEY. Set it or run bill4time-mcp-setup. Restart the MCP server after setup."
+        == "AUTH_FAILED: Missing BILL4TIME_API_KEY. Set it or run bill4time-mcp-setup. Restart the MCP server after setup."
     )
 
 
@@ -126,7 +147,7 @@ def test_actual_date_validation_identifies_the_argument(monkeypatch, argument):
     assert result["isError"] is True
     assert (
         result["content"][0]["text"]
-        == f"Error executing tool list_time_entries_for_date_range: Argument {argument} must use YYYY-MM-DD format."
+        == f"VALIDATION_ERROR: Argument {argument} must use YYYY-MM-DD format. Check the calendar date."
     )
     assert session.calls == []
 
@@ -140,7 +161,10 @@ def test_unexpected_outer_failure_stays_masked(monkeypatch, caplog):
     with caplog.at_level(logging.ERROR):
         result = dispatch()
     assert result["isError"] is True
-    assert result["content"][0]["text"] == "Error executing tool list_clients"
+    assert (
+        result["content"][0]["text"]
+        == "UPSTREAM_ERROR: The Bill4Time read failed. Retry later."
+    )
     assert PRIVATE not in caplog.text
     assert "known inner failure" not in caplog.text
     assert "reason=unexpected_exception" in caplog.text
@@ -161,7 +185,9 @@ def test_read_transport_failure_is_safe_and_has_timeout(monkeypatch, caplog, fai
         result = dispatch()
     assert result["isError"] is True
     assert result["content"][0]["text"] == (
-        "Error executing tool list_clients: Bill4Time read failed because the connection timed out or was unavailable. Check the connection and retry."
+        "TIMEOUT: The Bill4Time request timed out. Check the connection and retry."
+        if failure is requests.Timeout
+        else "UPSTREAM_ERROR: Bill4Time read failed because the connection timed out or was unavailable. Check the connection and retry."
     )
     assert PRIVATE not in str(result) + caplog.text
     assert "key-secret" not in str(result) + caplog.text
@@ -191,7 +217,10 @@ def test_redirect_response_is_not_reported_as_success(monkeypatch):
     monkeypatch.setattr(session, "get", redirect)
     with pytest.raises(SafeToolFailure) as raised:
         client.list_clients()
-    assert str(raised.value) == "Bill4Time returned HTTP 302: request failed"
+    assert (
+        str(raised.value)
+        == "Bill4Time returned HTTP 302 (request failed). Retry later."
+    )
     assert PRIVATE not in str(raised.value)
 
 
@@ -328,7 +357,10 @@ def test_internal_validation_failure_stays_masked(monkeypatch, caplog):
     monkeypatch.setattr(server, "_client", BrokenClient())
     result = dispatch()
     assert result["isError"] is True
-    assert result["content"][0]["text"] == "Error executing tool list_clients"
+    assert (
+        result["content"][0]["text"]
+        == "UPSTREAM_ERROR: The Bill4Time read failed. Retry later."
+    )
     assert PRIVATE not in str(result) + caplog.text
 
 

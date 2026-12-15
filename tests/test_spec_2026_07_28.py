@@ -173,6 +173,9 @@ def test_cacheable_list_results_are_complete_private_and_deterministic() -> None
         "bill4time://active_clients",
         "bill4time://users",
         "bill4time://security-notes",
+        "bill4time://capabilities",
+        "bill4time://guide/workflows",
+        "bill4time://reference/safety",
     ]
     assert templates["resourceTemplates"] == []
 
@@ -270,27 +273,27 @@ def test_modern_http_requires_routing_headers_and_uses_revised_errors() -> None:
     [
         (
             "missing",
-            "Error executing tool list_clients: Missing BILL4TIME_API_KEY. Set it or run bill4time-mcp-setup.",
+            "AUTH_FAILED: Missing BILL4TIME_API_KEY. Set it or run bill4time-mcp-setup.",
         ),
         (
             "auth",
-            "Error executing tool list_clients: Bill4Time authorization was rejected or expired. Reauthorize with bill4time-mcp-setup.",
+            "AUTH_FAILED: Bill4Time authorization was rejected or expired. Reauthorize with bill4time-mcp-setup.",
         ),
         (
             "http",
-            "Error executing tool list_clients: Bill4Time returned HTTP 500: request failed",
+            "UPSTREAM_ERROR: Bill4Time returned HTTP 500 (request failed). Retry later.",
         ),
         (
             "rate",
-            "Error executing tool list_clients: Bill4Time rate limit reached. Retry after about 7 seconds.",
+            "RATE_LIMITED: Bill4Time rate limit reached. Retry after about 7 seconds.",
         ),
         (
             "invalid",
-            "Error executing tool list_clients: Argument top must be an integer from 1 to 200.",
+            "VALIDATION_ERROR: Argument top must be an integer from 1 to 200. Check the tool arguments.",
         ),
         (
             "not_found",
-            "Error executing tool get_client: Bill4Time resource was not found. Check the requested record.",
+            "NOT_FOUND: Bill4Time resource was not found. Check the requested record.",
         ),
     ],
 )
@@ -305,14 +308,21 @@ def test_known_failures_are_actionable_tool_results(
                 {
                     "missing": "Missing BILL4TIME_API_KEY. Set it or run bill4time-mcp-setup.",
                     "auth": "Bill4Time authorization was rejected or expired. Reauthorize with bill4time-mcp-setup.",
-                    "http": "Bill4Time returned HTTP 500: request failed",
+                    "http": "Bill4Time returned HTTP 500 (request failed). Retry later.",
                     "rate": "Bill4Time rate limit reached. Retry after about 7 seconds.",
-                }[failure]
+                }[failure],
+                code={
+                    "missing": "AUTH_FAILED",
+                    "auth": "AUTH_FAILED",
+                    "http": "UPSTREAM_ERROR",
+                    "rate": "RATE_LIMITED",
+                }[failure],
             )
 
         def get_client(self, *_args):
             raise SafeToolFailure(
-                "Bill4Time resource was not found. Check the requested record."
+                "Bill4Time resource was not found. Check the requested record.",
+                code="NOT_FOUND",
             )
 
     monkeypatch.setattr(server, "_client", FakeClient())
@@ -348,7 +358,7 @@ def test_schema_and_unexpected_errors_are_sanitized(monkeypatch, caplog) -> None
     assert schema["isError"] is True
     assert (
         schema["content"][0]["text"]
-        == "Error executing tool list_clients: Argument top must be an integer from 1 to 200."
+        == "VALIDATION_ERROR: Argument top must be an integer from 1 to 200. Check the tool arguments."
     )
     assert "person@example.invalid" not in schema["content"][0]["text"]
 
@@ -366,7 +376,10 @@ def test_schema_and_unexpected_errors_are_sanitized(monkeypatch, caplog) -> None
             )
         )
     assert result["isError"] is True
-    assert result["content"][0]["text"] == "Error executing tool list_clients"
+    assert (
+        result["content"][0]["text"]
+        == "UPSTREAM_ERROR: The Bill4Time read failed. Retry later."
+    )
     assert "customer@example.invalid" not in caplog.text
     assert "vendor.invalid" not in caplog.text
 
@@ -376,7 +389,10 @@ def test_date_validation_names_expected_format_through_dispatch(monkeypatch) -> 
 
     class InvalidDateClient:
         def list_time_entries_by_date_range(self, *_args):
-            raise SafeToolFailure("Argument start_date must use YYYY-MM-DD format.")
+            raise SafeToolFailure(
+                "Argument start_date must use YYYY-MM-DD format. Check the calendar date.",
+                code="VALIDATION_ERROR",
+            )
 
     monkeypatch.setattr(server, "_client", InvalidDateClient())
     result = _result(
@@ -393,5 +409,5 @@ def test_date_validation_names_expected_format_through_dispatch(monkeypatch) -> 
     assert result["isError"] is True
     assert (
         result["content"][0]["text"]
-        == "Error executing tool list_time_entries_for_date_range: Argument start_date must use YYYY-MM-DD format."
+        == "VALIDATION_ERROR: Argument start_date must use YYYY-MM-DD format. Check the calendar date."
     )
