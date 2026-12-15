@@ -329,7 +329,6 @@ A failed tool call sets `isError` and returns a code, a safe explanation and a n
 | `NOT_FOUND` | Verify the record ID. An empty ID lookup also produces this error. |
 | `RATE_LIMITED` | Wait for the suggested retry interval if supplied. |
 | `TIMEOUT` | Check connectivity and retry. |
-| `CONFLICT` | Refresh the record before retrying. |
 | `UNSUPPORTED` | Choose an available operation from the registry. |
 | `UPSTREAM_ERROR` | Retry later for connection, redirect, response or unexpected failures. |
 

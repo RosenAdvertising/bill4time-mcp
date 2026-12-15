@@ -25,7 +25,7 @@ import sys
 from unittest.mock import patch
 
 CONTRACT = {
-    "package": "example_mcp", "vendor": "example", "confirm_policy": "all-mutations",
+    "package": "bill4time_mcp", "vendor": "bill4time", "confirm_policy": "all-mutations",
     "GLOSSARY": set(), "UNAVAILABLE": set(), "READ_POST_ALLOWLIST": set(),
     "WAIVERS": [], "docs": (), "protocol": "2025-11-25",
 }

@@ -52,9 +52,7 @@ def _expected_metadata(tools):
             bounds["skip"] = {"default": params["skip"].default, "minimum": 0}
         metadata[tool.name] = {
             "pagination": {
-                "class": server.OFFSET_PAGINATION
-                if "skip" in params
-                else server.CAPPED_PAGINATION,
+                "class": "PG-A" if "skip" in params else "PG-C",
                 "mode": "offset" if "skip" in params else "top-only",
                 "parameters": bounds,
             }
@@ -66,9 +64,6 @@ def _expected_metadata(tools):
 def gold_adapter(monkeypatch, tool_samples):
     @asynccontextmanager
     async def factory(config):
-        # Configure the example defaults in memory so the portable test stays unchanged.
-        monkeypatch.setitem(config, "package", "bill4time_mcp")
-        monkeypatch.setitem(config, "vendor", "bill4time")
         monkeypatch.setattr(client, "API_KEY", "synthetic-redaction-probe")
         vendor = client.Bill4TimeClient()
         monkeypatch.setattr(server, "_client", vendor)
@@ -80,7 +75,6 @@ def gold_adapter(monkeypatch, tool_samples):
             "RATE_LIMITED": 429,
             "UPSTREAM_ERROR": 500,
             "UNSUPPORTED": 405,
-            "CONFLICT": 409,
         }
         failure = None
 

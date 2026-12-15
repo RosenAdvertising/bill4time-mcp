@@ -55,7 +55,6 @@ _HTTP_FAILURES = {
         "Bill4Time does not support this request. Check the available tools.",
     ),
     408: ("TIMEOUT", "The Bill4Time request timed out. Retry later."),
-    409: ("CONFLICT", "Bill4Time reported a conflict. Refresh the record and retry."),
     422: (
         "VALIDATION_ERROR",
         "Bill4Time rejected the arguments. Check the filter and values.",
@@ -157,7 +156,7 @@ class Bill4TimeClient:
         except requests.RequestException:
             logger.warning("bill4time_request_failed reason=transport_error")
             raise SafeToolFailure(
-                "Bill4Time read failed because the connection timed out or was unavailable. Check the connection and retry.",
+                "Could not reach Bill4Time. Check the connection and retry.",
                 code="UPSTREAM_ERROR",
             ) from None
         if resp.status_code == 429:

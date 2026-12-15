@@ -816,8 +816,8 @@ def security_notes_resource() -> str:
 
 
 # The wire format distinguishes offset pagination from a single capped result.
-OFFSET_PAGINATION = "PG-B"
-CAPPED_PAGINATION = "PG-D"
+OFFSET_PAGINATION = "PG-A"
+CAPPED_PAGINATION = "PG-C"
 
 
 def _pagination(properties: dict) -> dict | None:

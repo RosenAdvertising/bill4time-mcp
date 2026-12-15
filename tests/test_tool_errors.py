@@ -5,7 +5,9 @@ import logging
 
 import pytest
 import requests
+from mcp import MCPError
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp_types import INVALID_PARAMS
 from test_list_contracts import StubResponse, _client_with_stub_session
 from test_spec_2026_07_28 import _post_modern, _result
 
@@ -85,7 +87,7 @@ def dispatch(name="list_clients", arguments=None):
             409,
             {"message": PRIVATE},
             None,
-            "CONFLICT: Bill4Time reported a conflict. Refresh the record and retry.",
+            "UPSTREAM_ERROR: Bill4Time returned HTTP 409 (request failed). Retry later.",
         ),
         (
             429,
@@ -121,6 +123,30 @@ def test_real_client_failures_are_safe_mcp_errors(
     assert result["content"][0]["text"] == message
     assert PRIVATE not in str(result) + caplog.text
     assert issubclass(SafeToolFailure, ToolError)
+
+
+def test_call_tool_with_none_arguments_fails_safely_without_requests(monkeypatch):
+    client, session = _client_with_stub_session()
+    monkeypatch.setattr(server, "_client", client)
+    # Call the handler directly because dispatch replaces None with an empty dict.
+    result = asyncio.run(server.mcp.call_tool("list_clients", arguments=None))
+    assert result.is_error
+    assert (
+        result.content[0].text
+        == "UPSTREAM_ERROR: The Bill4Time read failed. Retry later."
+    )
+    assert session.calls == []
+
+
+def test_get_prompt_with_none_arguments_fails_safely_without_requests(monkeypatch):
+    client, session = _client_with_stub_session()
+    monkeypatch.setattr(server, "_client", client)
+    with pytest.raises(MCPError) as raised:
+        asyncio.run(server.mcp.get_prompt("client_billing_summary", arguments=None))
+    assert raised.value.code == INVALID_PARAMS
+    assert raised.value.message.startswith("VALIDATION_ERROR: ")
+    assert raised.value.__cause__ is None
+    assert session.calls == []
 
 
 def test_missing_configuration_uses_actual_constructor(monkeypatch):
@@ -187,7 +213,7 @@ def test_read_transport_failure_is_safe_and_has_timeout(monkeypatch, caplog, fai
     assert result["content"][0]["text"] == (
         "TIMEOUT: The Bill4Time request timed out. Check the connection and retry."
         if failure is requests.Timeout
-        else "UPSTREAM_ERROR: Bill4Time read failed because the connection timed out or was unavailable. Check the connection and retry."
+        else "UPSTREAM_ERROR: Could not reach Bill4Time. Check the connection and retry."
     )
     assert PRIVATE not in str(result) + caplog.text
     assert "key-secret" not in str(result) + caplog.text
