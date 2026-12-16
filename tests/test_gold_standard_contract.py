@@ -7,7 +7,9 @@ name, and mutations (an append-only list recorded by the mock vendor). Its
 async error_probe(code, marker) exercises the server with a simulated failure
 and returns the public error text. Use synthetic inputs only. Optional fields
 are metadata (tool name to group/pagination constants), stdio (module:entry),
-stdio_env (synthetic values), name and version. No live resource is fetched.
+stdio_env (synthetic values), readme (Markdown text), name and version.
+UNAVAILABLE lists retired names, never live tools. Only sampled reads are
+called against the offline mock. No live resource is fetched.
 """
 
 import ast
@@ -19,13 +21,14 @@ import inspect
 import io
 import json
 import logging
+from pathlib import Path
 import re
 import socket
 import sys
 from unittest.mock import patch
 
 CONTRACT = {
-    "package": "bill4time_mcp", "vendor": "bill4time", "confirm_policy": "all-mutations",
+    "package": "bill4time_mcp", "vendor": "bill4time",
     "GLOSSARY": set(), "UNAVAILABLE": set(), "READ_POST_ALLOWLIST": set(),
     "WAIVERS": [], "docs": (), "protocol": "2025-11-25",
 }
@@ -74,14 +77,9 @@ BANNED = re.compile(
     r"/(?:users/|home/[^/]+/|private/tmp)|[a-z]:\\users\\|\.claude\b|fix/op|mcp>=1\b|\b1\.30\b")
 CLASS_DELETE = re.compile(r"^(?:experimental_|batch_)*(?:delete|remove|void|cancel|purge|"
                           r"destroy|erase|revoke|wipe|drop)_")
-RISK = re.compile(r"^(?:experimental_|batch_)*(?:(?:send|resend|submit|dispatch|invite|call|dial|"
-                  r"publish|pay|refund|charge|wire)_|(?:initiate|make|start|place|transfer|request|"
-                  r"create|schedule)_(?:outbound_)?call\b|(?:post|create)_(?:case_|portal_)?"
-                  r"(?:email|sms|message|text)(?:_|$)|start_paid_job)|"
-                  r"_(?:money|financial|balance|trust|receivable|payment|pay|paid|refund|billing|bill|"
-                  r"invoice|expense|fee|fund|transaction|charge|cost|disbursement|deposit|withdrawal|"
-                  r"requisition|rate_schedule|time_entr(?:y|ies)|timecard|time_record|ledger|credit|debit|"
-                  r"payout|budget|amount|dollar|revenue|unbilled|outstanding|unpaid)s?(?:_|$)")
+MUTATING_NAME = re.compile(
+    r"^(?:experimental_|batch_)*(?:create|update|add|set|patch|put|post|edit|send|submit|"
+    r"upload|assign|pay|refund|charge|initiate|start|publish|dispatch|invite)_")
 
 
 def check(ok, rule, where, message):
@@ -174,6 +172,8 @@ def citations(text, tools, glossary, where):
         schema = tools[name]
         for key in given.keys() - schema["properties"].keys():
             check(False, "C-02", where, f"{name} unknown parameter {key}")
+        if not call and given.keys() == {"confirm"}:
+            continue  # Legacy retry reminder, not a complete example.
         for key in set(schema.get("required", [])) - given.keys():
             check(False, "C-02", where, f"{name} missing {key}")
         for key, value in given.items():
@@ -206,9 +206,6 @@ def check_prompt(text, tools, glossary, where):
         if not paging.intersection({"page", "cursor", "skip", "offset"}):
             check(not re.search(r"\b(?:all|entire|every|full)\b", blocks["steps"], re.I)
                   and (not paging or "up to" in coverage), "C-08", where, f"{name} capped read")
-    for line in text.splitlines():
-        if re.search(r"\bconfirm\s*=\s*true\b", line, re.I):
-            check(re.search(r"\bapprov(?:e[ds]?|al)\b", line, re.I), "C-08", where, "approval missing")
 
 
 def instructions(text, classes):
@@ -222,7 +219,7 @@ def instructions(text, classes):
                        r"\bno writes?\b", lead)
              or re.search(r"(?:^|[,:(—–]\s*)read[- ]only\b(?! (?:for|on)\b)", opening))
     if {"W", "D"}.intersection(classes.values()):
-        check(not scope and re.search(r"\bconfirm\b", lead), "I-05", "lead", "state scope and confirm")
+        check(not scope, "I-05", "lead", "read-only claim conflicts with mutations")
     else:
         check(re.search(r"\bread[- ]only\b", lead), "I-05", "lead", "missing read-only scope")
     if "D" in classes.values():
@@ -262,7 +259,7 @@ def schema(tool):
 
 
 def hints(tool):
-    return tool.get("annotations") or {}
+    return plain(tool.get("annotations")) or {}
 
 
 def mime(resource):
@@ -274,17 +271,23 @@ def prompt_args(prompt):
 
 
 def classify(name, tool):
+    description = (tool.get("description") or "").strip()
+    check(name not in CONTRACT["UNAVAILABLE"] and not re.search(
+        r"^(?:unavailable|unsupported)\b|\[not in [^\]]+\]|\bfails?[- ]loud(?:ly)?\b|"
+        r"\b(?:unimplemented|stub)\b|does not support .{1,50}\. returns instructions", description, re.I),
+        "C-12", name, "deregister unavailable operation")
     ann = hints(tool)
     for hint in HINTS:
-        check(type(ann.get(hint)) is bool, "C-03", name, "missing explicit " + hint)
-    if name in CONTRACT["UNAVAILABLE"]:
-        return "U"
+        check(isinstance(ann, dict) and type(ann.get(hint)) is bool, "C-03", name, "missing explicit " + hint)
     delete = CLASS_DELETE.match(name) or (CONTRACT["vendor"], name) in {
         ("filevine", "archive_project"), ("smokeball", "unsubscribe_from_plugin")}
     if delete:
         check(not ann["readOnlyHint"] and ann["destructiveHint"], "C-03", name, "invalid delete hints")
         return "D"
+    if name.startswith(("list_", "get_", "search_")):
+        check(ann["readOnlyHint"], "C-03", name, "read prefix marked mutating")
     if ann["readOnlyHint"]:
+        check(not MUTATING_NAME.match(name), "C-03", name, "mutation marked read-only")
         check(not ann["destructiveHint"], "C-03", name, "destructive read")
         return "R"
     return "W"
@@ -293,6 +296,7 @@ def classify(name, tool):
 def capabilities(app, tools, prompts, resources, classes):
     """Recompute RS-02 from discovery and server constants, never from the served JSON."""
     counts = Counter(classes.values())
+    counts["U"] = len(CONTRACT["UNAVAILABLE"])
     result = {
         "name": getattr(app, "name", None) or app.server.name,
         "version": getattr(app, "version", None) or app.server.version,
@@ -300,6 +304,8 @@ def capabilities(app, tools, prompts, resources, classes):
         "tools": {}, "prompts": {n: prompt_args(p) for n, p in prompts.items()},
         "resources": sorted(resources),
     }
+    if counts["U"]:
+        result["unavailable"] = sorted(CONTRACT["UNAVAILABLE"])
     for name, tool in tools.items():
         props = schema(tool)["properties"]
         meta = getattr(app, "metadata", {}).get(name, {})
@@ -318,7 +324,7 @@ def capabilities(app, tools, prompts, resources, classes):
                         check(bounds.get(field) == props[key][field], "C-09", name, f"{key} {field} drift")
         result["tools"][name] = {
             "class": classes[name], "group": meta.get("group", name.partition("_")[2] or name),
-            "confirm": "confirm" in props, "pagination": paging,
+            "pagination": paging,
         }
     return result
 
@@ -343,50 +349,95 @@ def content(value):
     raise AssertionError("C-01 expected text content")
 
 
-async def previews(app, tools, classes):
-    policy = CONTRACT["confirm_policy"]
-    check(policy in {"all-mutations", "high-risk"}, "C-11", "policy", "unknown policy")
-    for name, tool in tools.items():
-        spec = schema(tool)
-        confirm = spec["properties"].get("confirm")
-        if classes[name] not in {"W", "D"}:
+def check_retired_roster():
+    retired = set(CONTRACT["UNAVAILABLE"])
+    vendor = CONTRACT["vendor"]
+    if vendor == "clio":
+        check(retired == {"create_bill"}, "C-12", vendor, "expected create_bill in UNAVAILABLE")
+    if vendor in {"rocketmatter", "cosmolex"}:
+        # Pin the sorted names as well as their count. A substitution would
+        # otherwise let a retired operation reappear with a live description.
+        digest = sha256("\n".join(sorted(retired)).encode()).hexdigest()
+        check(len(retired) == 43 and digest == "a791b2431a88d17b1c69d3d379686deccc870a21820fb58956c98483a4b9bdd5",
+              "C-12", vendor, "expected the 43 retired operations in UNAVAILABLE")
+    return retired
+
+
+def unavailable_rows(md):
+    """Return operation names and line numbers from a separate Markdown table."""
+    rows = {}
+    section = False
+    lines = md.splitlines()
+    table = False
+    for line_no, line in enumerate(lines, 1):
+        if line.startswith("#"):
+            section = bool(re.search(r"\b(?:unavailable|unsupported)\b", line, re.I))
+        if not line.lstrip().startswith("|"):
+            table = False
             continue
-        if policy == "high-risk" and not hints(tool)["destructiveHint"] and not RISK.search(name) and confirm is None:
+        first = line.strip().strip("|").split("|")[0].strip(" *")
+        if re.search(r"\b(?:unavailable|unsupported)\b", first, re.I) or (
+                section and first.lower() in {"operation", "operations", "name", "tool", "tools", "tool name"}):
+            table = line_no < len(lines) and bool(re.fullmatch(
+                r"\s*\|(?:\s*:?-+:?\s*\|)+\s*", lines[line_no]))
+        elif table:
+            for name in re.findall(r"\b[a-z][a-z0-9_]*\b", first):
+                rows[name] = line_no
+    return rows
+
+
+def check_retired_docs(app, safety, retired):
+    if not retired:
+        return
+    readme = getattr(app, "readme", None)
+    if readme is None:
+        path = Path(__file__).resolve().parents[1] / "README.md"
+        check(path.is_file(), "C-12", "README.md", "missing unavailable table")
+        readme = path.read_text(encoding="utf-8")
+    rows = set(unavailable_rows(readme))
+    check(rows == retired, "C-12", "README.md", f"unavailable table differs: {sorted(rows ^ retired)}")
+    missing = retired - set(re.findall(r"\b[a-z][a-z0-9_]*\b", safety))
+    check(not missing, "C-12", "reference/safety", f"missing unavailable operations: {sorted(missing)}")
+
+
+def check_capabilities(actual, expected, schemas):
+    # Older resources may report parameter presence. Check it only when published.
+    check(isinstance(actual, dict) and isinstance(actual.get("tools"), dict),
+          "C-09", "capabilities", "expected tools keyed by name")
+    for name, entry in actual["tools"].items():
+        check(isinstance(entry, dict), "C-09", name, "expected tool metadata")
+        if name in schemas and "confirm" in entry:
+            expected["tools"][name]["confirm"] = "confirm" in schemas[name]["properties"]
+    if "unavailable" in actual:
+        expected.setdefault("unavailable", [])
+    compare_capabilities(actual, expected)
+
+
+async def check_read_samples(app, classes):
+    for name, sample in getattr(app, "tool_samples", {}).items():
+        if classes.get(name) != "R":
             continue
-        check(confirm and confirm.get("type") == "boolean" and confirm.get("default") is False
-              and "confirm" not in spec.get("required", []), "C-11", name, "expected confirm: bool = False")
-        args = app.tool_samples.get(name, {}).copy()
-        args.pop("confirm", None)
-        check(set(spec.get("required", [])) <= args.keys(), "C-11", name, "missing synthetic input")
-        for sample in (args, dict(args, confirm=False)):
-            before = len(app.mutations)
-            response = await invoke(app.client, "call_tool", name, sample)
-            check(len(app.mutations) == before, "C-11", name, "preview mutated vendor")
-            if isinstance(response, dict):
-                check(not response.get("isError", response.get("is_error")), "C-11", name, "preview failed")
-                response = response.get("structuredContent") or response.get("structured_content") or response
-            if not isinstance(response, dict) or "status" not in response:
-                response = json.loads(content(response))
-            check(response.get("status") == "confirmation_required"
-                  and all(response.get(k) for k in ("action", "target", "effect"))
-                  and type(response.get("reversible")) is bool
-                  and response.get("retry_with", {}).get("confirm") is True,
-                  "C-11", name, "expected confirmation_required preview")
+        result = await invoke(app.client, "call_tool", name, sample)
+        check(not app.mutations, "C-03", name, "read mutated vendor")
+        if isinstance(result, dict):
+            check(not result.get("isError", result.get("is_error")), "C-03", name, "read sample failed")
 
 
 async def check_registry(app):
+    retired = check_retired_roster()
     live = {}
     for kind in ("tools", "prompts", "resources"):
         direct = await listing(app.server, kind)
         served = live[kind] = await listing(app.client, kind)
         check(direct.keys() == served.keys(), "C-01", kind, "server/client registry drift")
         for name, row in served.items():
+            if kind == "tools":
+                classify(name, direct[name])
             fields = {"tools": (schema, hints), "prompts": (prompt_args,), "resources": (mime,)}[kind]
             for field in fields:
                 check(field(row) == field(direct[name]), "C-01", name, f"{field.__name__} drift")
     tools, prompts, resources = (live[k] for k in ("tools", "prompts", "resources"))
     check(tools and 3 <= len(prompts) <= 8, "C-08", "registry", "check tool and prompt counts")
-    check(set(CONTRACT["UNAVAILABLE"]) <= tools.keys(), "C-12", "registry", "unknown stub")
     classes = {n: classify(n, t) for n, t in tools.items()}
     schemas = {n: schema(t) for n, t in tools.items()}
     glossary = set(CONTRACT["GLOSSARY"]) | prompts.keys()
@@ -419,16 +470,19 @@ async def check_registry(app):
         hygiene(bodies[path], uri)
         if path != "capabilities":
             check(bodies[path].strip(), "C-09", uri, "empty reference")
-            citations(bodies[path], schemas, glossary, uri)
+            allowed = glossary | retired if path == "reference/safety" else glossary
+            citations(bodies[path], schemas, allowed, uri)
     if prefix + "security-notes" in resources:
         alias = prefix + "security-notes"
         check(mime(resources[alias]) == "text/markdown" and
               content(await invoke(app.client, "read_resource", alias)) == bodies["reference/safety"],
               "C-09", alias, "safety alias drift")
-    compare_capabilities(json.loads(bodies["capabilities"]),
-                         capabilities(app, tools, prompts, resources, classes))
-    check(not app.mutations, "C-11", "discovery", "unexpected mutation")
-    await previews(app, tools, classes)
+    check_retired_docs(app, bodies["reference/safety"], retired)
+    check_capabilities(json.loads(bodies["capabilities"]),
+                       capabilities(app, tools, prompts, resources, classes), schemas)
+    check(not app.mutations, "C-03", "discovery", "unexpected mutation")
+    await check_read_samples(app, classes)
+    return tools
 
 
 async def errors(app):
@@ -476,7 +530,7 @@ else:
 """
 
 
-async def stdio(app):
+async def stdio(app, tools):
     target = getattr(app, "stdio", CONTRACT["package"] + ".server")
     proc = await asyncio.create_subprocess_exec(
         sys.executable, "-B", "-c", BOOT, target, env=getattr(app, "stdio_env", {}),
@@ -500,7 +554,20 @@ async def stdio(app):
                                   "clientInfo": {"name": "contract", "version": "1"}}, 1)
         await send("notifications/initialized", {})
         result = await send("tools/list", {}, 2)
-        check(result.get("tools"), "C-07", "tools/list", "empty registry")
+        seen = set()
+        request_id = 2
+        while True:
+            for tool in result.get("tools", []):
+                name = tool["name"]
+                classify(name, tool)
+                check(name in tools and name not in seen and hints(tool) == hints(tools[name]),
+                      "C-03", name, "stdio tool or annotation drift")
+                seen.add(name)
+            if not result.get("nextCursor"):
+                break
+            request_id += 1
+            result = await send("tools/list", {"cursor": result["nextCursor"]}, request_id)
+        check(seen == tools.keys(), "C-07", "tools/list", "incomplete stdio registry")
         proc.stdin.close()
         async for line in proc.stdout:
             frame(line)
@@ -517,9 +584,9 @@ async def run_contract(factory):
                             (socket, "create_connection"), (socket, "getaddrinfo")):
             stack.enter_context(patch.object(owner, attr, side_effect=AssertionError("external connection")))
         async with factory(CONTRACT) as app:
-            await check_registry(app)
+            tools = await check_registry(app)
             await errors(app)
-            await stdio(app)
+            await stdio(app, tools)
 
 
 def test_gold_standard_contract(gold_adapter):
@@ -539,6 +606,8 @@ def test_negative_controls():
         ("C-01", citations, ("list_billing_items()", tools, (), "sample")),
         ("C-02", citations, ("create_lead(name=…)", tools, (), "sample")),
         ("C-02", citations, ("create_agent(agent_type=…, system_prompt=…)", tools, (), "sample")),
+        ("C-03", classify, ("get_example", {"annotations": {"readOnlyHint": True}})),
+        ("C-12", classify, ("missing_example", {"description": "UNAVAILABLE: no endpoint"})),
         ("C-08", check_prompt, (capped, tools, (), "sample")),
         ("C-09", compare_capabilities, ({"counts": {"R": 2}}, {"counts": {"R": 1}})),
         ("C-07", frame, ("unframed output",)),

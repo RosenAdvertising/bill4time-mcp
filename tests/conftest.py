@@ -81,13 +81,17 @@ def gold_adapter(monkeypatch, tool_samples):
         def request(method, url, **kwargs):
             if method != "GET":
                 mutations.append(method)
-            assert failure is not None, "Discovery should never read live data"
+                raise AssertionError("Unexpected mutation in read-only contract")
             if failure == "TIMEOUT":
                 raise requests.Timeout(url)
             response = requests.Response()
-            response.status_code = statuses[failure]
-            response._content = b'{"code":"synthetic-redaction-probe"}'
-            response.headers["Retry-After"] = url
+            if failure is None:
+                response.status_code = 200
+                response._content = b'[{"id":42}]'
+            else:
+                response.status_code = statuses[failure]
+                response._content = b'{"code":"synthetic-redaction-probe"}'
+                response.headers["Retry-After"] = url
             return response
 
         monkeypatch.setattr(vendor.session, "request", request)
