@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 from mcp import MCPError
+from mcp_types import CallToolResult, GetPromptResult, InputRequiredResult, TextContent
 from test_list_contracts import _client_with_stub_session
 from test_spec_2026_07_28 import _post_modern
 
@@ -29,6 +30,7 @@ def test_every_registered_tool_makes_one_get(monkeypatch, tool_samples):
         for name, args in tool_samples.items():
             before = len(session.calls)
             result = await server.mcp.call_tool(name, args)
+            assert isinstance(result, CallToolResult), name
             assert not result.is_error, name
             assert len(session.calls) == before + 1, name
 
@@ -39,6 +41,7 @@ def test_read_only_discovery_and_list_descriptions():
     tools = asyncio.run(server.mcp.list_tools())
     assert len(tools) == 59
     for tool in tools:
+        assert tool.annotations is not None, tool.name
         assert tool.annotations.model_dump(by_alias=True, exclude_unset=True) == {
             "readOnlyHint": True,
             "destructiveHint": False,
@@ -46,6 +49,7 @@ def test_read_only_discovery_and_list_descriptions():
             "openWorldHint": True,
         }
         if tool.name.startswith("list_"):
+            assert tool.description, tool.name
             description = tool.description.lower()
             assert "list all" not in description
             assert "up to `top`" in description and "max 200" in description
@@ -58,7 +62,7 @@ def test_read_only_discovery_and_list_descriptions():
                 ) in description
 
     instructions = server.mcp.instructions
-    assert len(instructions) <= 3500
+    assert instructions and len(instructions) <= 3500
     lead = instructions.split("\n\n")[0]
     assert len(lead) <= 512
     assert "59 read-only tools, 0 writes, 0 deletes" in lead
@@ -102,7 +106,10 @@ def test_workflows_page_the_rendered_calls(monkeypatch, prompt, arguments, lists
 
     monkeypatch.setattr(session, "get", get)
     result = asyncio.run(server.mcp.get_prompt(prompt, arguments))
-    text = result.messages[0].content.text
+    assert isinstance(result, GetPromptResult)
+    content = result.messages[0].content
+    assert isinstance(content, TextContent)
+    text = content.text
     assert re.findall(r"^## (.+)$", text, re.M) == [
         "Goal",
         "Steps",
@@ -125,8 +132,12 @@ def test_workflows_page_the_rendered_calls(monkeypatch, prompt, arguments, lists
     assert len(calls) == len(lists)
     for source in calls:
         call = ast.parse(source, mode="eval").body
+        assert isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
         name = call.func.id
-        args = {kw.arg: ast.literal_eval(kw.value) for kw in call.keywords}
+        args = {}
+        for kw in call.keywords:
+            assert kw.arg is not None
+            args[kw.arg] = ast.literal_eval(kw.value)
         assert args == {
             "filter_expr": expected_filter,
             "top": 200,
@@ -136,7 +147,8 @@ def test_workflows_page_the_rendered_calls(monkeypatch, prompt, arguments, lists
         rows = []
         for _ in range(3):
             page = asyncio.run(server.mcp.call_tool(name, args))
-            assert not page.is_error
+            assert isinstance(page, CallToolResult) and not page.is_error
+            assert isinstance(page.content[0], TextContent)
             batch = json.loads(page.content[0].text)
             rows.extend(batch)
             if len(batch) < args["top"]:
@@ -172,9 +184,12 @@ def test_live_resources_disclose_and_enforce_caps(monkeypatch, uri, heading):
     monkeypatch.setattr(session, "get", overfilled)
     resources = asyncio.run(server.mcp.list_resources())
     resource = next(item for item in resources if str(item.uri) == uri)
-    assert resource.title == heading and resource.description.startswith(heading)
+    assert resource.title == heading
+    assert resource.description and resource.description.startswith(heading)
     contents = asyncio.run(server.mcp.read_resource(uri))
-    assert len(json.loads(contents[0].content)) == 50
+    assert not isinstance(contents, InputRequiredResult)
+    (item,) = contents
+    assert len(json.loads(item.content)) == 50
     assert params_seen[0]["$top"] == 50
     if uri.endswith("active_clients"):
         assert params_seen[0]["$filter"] == "status eq 'Active'"
@@ -259,5 +274,7 @@ def test_unsupported_tool_does_not_echo_its_name_or_log_urls(caplog):
         for logger in ("httpx", "httpx2"):
             assert logging.getLogger(logger).getEffectiveLevel() >= logging.WARNING
             logging.getLogger(logger).info("GET https://example.invalid/private-marker")
-    assert result.is_error and result.content[0].text.startswith("UNSUPPORTED: ")
+    assert isinstance(result, CallToolResult) and result.is_error
+    assert isinstance(result.content[0], TextContent)
+    assert result.content[0].text.startswith("UNSUPPORTED: ")
     assert "private-marker" not in str(result) + caplog.text

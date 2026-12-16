@@ -17,16 +17,19 @@ To see the active client with the highest ID, send these `tools/call` parameters
 ```json
 {
   "name": "list_clients",
-  "arguments": {"filter_expr": "status eq 'Active'", "top": 1, "orderby": "id desc", "select": "id,status"}
+  "arguments": {
+    "filter_expr": "status eq 'Active'",
+    "top": 1,
+    "orderby": "id desc",
+    "select": "id,status"
+  }
 }
 ```
 
 The synthetic result below shows the JSON in `content[0].text`, trimmed to the requested fields.
 
 ```json
-[
-  {"id": 42, "status": "Active"}
-]
+[{ "id": 42, "status": "Active" }]
 ```
 
 This sample stops after one row. The same JSON string is available in `structuredContent.result`.
@@ -35,12 +38,12 @@ This sample stops after one row. The same JSON string is available in `structure
 
 **For totals, page a base list.** The following tools accept `filter_expr`, `top`, `skip`, `orderby` and `select`.
 
-| Data | Base lists |
-| --- | --- |
-| People and work | `list_clients`, `list_projects`, `list_contacts` |
-| Activity | `list_time_entries`, `list_expenses` |
-| Billing | `list_invoices`, `list_payments`, `list_payments_applied` |
-| Trust | `list_trust_records` |
+| Data            | Base lists                                                |
+| --------------- | --------------------------------------------------------- |
+| People and work | `list_clients`, `list_projects`, `list_contacts`          |
+| Activity        | `list_time_entries`, `list_expenses`                      |
+| Billing         | `list_invoices`, `list_payments`, `list_payments_applied` |
+| Trust           | `list_trust_records`                                      |
 
 1. Set a stable order and keep the filter fixed. For example, start with `list_invoices(filter_expr="clientId eq 42", top=200, skip=0, orderby="id asc")`.
 2. Request `skip=200`, then `skip=400` and so on until a short page returns fewer than 200 rows. An exact multiple of 200 needs a final empty page. The default page size is 50 and the maximum is 200.
@@ -123,20 +126,20 @@ The server registers 59 tools. Each makes a read-only request to Bill4Time.
 
 The server exposes 3 prompts and 6 resources. Use positive client IDs and inclusive dates in YYYY-MM-DD format.
 
-| Prompt | Arguments | What to review |
-| --- | --- | --- |
-| `unbilled_time_report` | `start_date`, `end_date` | Hours ready for billing by client and project, with pending closures flagged separately. |
-| `client_billing_summary` | `client_id` | Projects, hours, finalized invoices, outstanding amounts and receipts. |
-| `trust_account_review` | `client_id` | Trust ledger entries, invoice matches, overdrafts and gaps in evidence. |
+| Prompt                   | Arguments                | What to review                                                                           |
+| ------------------------ | ------------------------ | ---------------------------------------------------------------------------------------- |
+| `unbilled_time_report`   | `start_date`, `end_date` | Hours ready for billing by client and project, with pending closures flagged separately. |
+| `client_billing_summary` | `client_id`              | Projects, hours, finalized invoices, outstanding amounts and receipts.                   |
+| `trust_account_review`   | `client_id`              | Trust ledger entries, invoice matches, overdrafts and gaps in evidence.                  |
 
-| Resource | Format | Contents |
-| --- | --- | --- |
-| `bill4time://active_clients` | JSON | First 50 active clients. Older rows may be omitted. |
-| `bill4time://users` | JSON | First 50 users. Older rows may be omitted. |
-| `bill4time://capabilities` | JSON | Live registry, operation counts, paging bounds and prompt arguments. |
-| `bill4time://guide/workflows` | Markdown | When to use a sample, how to page and how to report coverage. |
-| `bill4time://reference/safety` | Markdown | Credential handling, client privacy and trust review safeguards. |
-| `bill4time://security-notes` | Markdown | Backward-compatible alias for the safety reference. |
+| Resource                       | Format   | Contents                                                             |
+| ------------------------------ | -------- | -------------------------------------------------------------------- |
+| `bill4time://active_clients`   | JSON     | First 50 active clients. Older rows may be omitted.                  |
+| `bill4time://users`            | JSON     | First 50 users. Older rows may be omitted.                           |
+| `bill4time://capabilities`     | JSON     | Live registry, operation counts, paging bounds and prompt arguments. |
+| `bill4time://guide/workflows`  | Markdown | When to use a sample, how to page and how to report coverage.        |
+| `bill4time://reference/safety` | Markdown | Credential handling, client privacy and trust review safeguards.     |
+| `bill4time://security-notes`   | Markdown | Backward-compatible alias for the safety reference.                  |
 
 ## Requirements
 
@@ -236,7 +239,7 @@ In every example, replace `/absolute/path/to/bill4time-mcp` with the path of you
 If you supply the key through a private environment instead, Claude Desktop can inherit `BILL4TIME_API_KEY` from its launcher. A configuration manager can also substitute the placeholder in this optional server field before launch.
 
 ```json
-{"env": {"BILL4TIME_API_KEY": "<injected-by-your-secret-manager>"}}
+{ "env": { "BILL4TIME_API_KEY": "<injected-by-your-secret-manager>" } }
 ```
 
 Keep secrets out of shared configuration. For the following clients, omit the `env` or `env_vars` entry when using the credential store.
@@ -250,8 +253,14 @@ Add this to the project's `.mcp.json`. The variable expands from the environment
   "mcpServers": {
     "bill4time": {
       "command": "uv",
-      "args": ["run", "--locked", "--directory", "/absolute/path/to/bill4time-mcp", "bill4time-mcp"],
-      "env": {"BILL4TIME_API_KEY": "${BILL4TIME_API_KEY}"}
+      "args": [
+        "run",
+        "--locked",
+        "--directory",
+        "/absolute/path/to/bill4time-mcp",
+        "bill4time-mcp"
+      ],
+      "env": { "BILL4TIME_API_KEY": "${BILL4TIME_API_KEY}" }
     }
   }
 }
@@ -266,8 +275,14 @@ Use `.cursor/mcp.json` in the project.
   "mcpServers": {
     "bill4time": {
       "command": "uv",
-      "args": ["run", "--locked", "--directory", "/absolute/path/to/bill4time-mcp", "bill4time-mcp"],
-      "env": {"BILL4TIME_API_KEY": "${env:BILL4TIME_API_KEY}"}
+      "args": [
+        "run",
+        "--locked",
+        "--directory",
+        "/absolute/path/to/bill4time-mcp",
+        "bill4time-mcp"
+      ],
+      "env": { "BILL4TIME_API_KEY": "${env:BILL4TIME_API_KEY}" }
     }
   }
 }
@@ -283,8 +298,14 @@ Use `.vscode/mcp.json` in the workspace.
     "bill4time": {
       "type": "stdio",
       "command": "uv",
-      "args": ["run", "--locked", "--directory", "/absolute/path/to/bill4time-mcp", "bill4time-mcp"],
-      "env": {"BILL4TIME_API_KEY": "${env:BILL4TIME_API_KEY}"}
+      "args": [
+        "run",
+        "--locked",
+        "--directory",
+        "/absolute/path/to/bill4time-mcp",
+        "bill4time-mcp"
+      ],
+      "env": { "BILL4TIME_API_KEY": "${env:BILL4TIME_API_KEY}" }
     }
   }
 }
@@ -307,13 +328,13 @@ Stdio is the default. Set `BILL4TIME_MCP_TRANSPORT=streamable-http` to serve the
 
 > **The HTTP endpoint has no authentication or TLS.** Anyone who can reach it can read data with the server's Bill4Time credentials. Keep the default loopback bind (`127.0.0.1`) or use an authenticating TLS proxy on a private network. Host and Origin checks limit browser DNS rebinding. Direct callers can still reach an exposed port. Set proxy connection and idle timeouts because a legacy `GET /mcp` with `Accept: text/event-stream` keeps a stream open until the client disconnects.
 
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `BILL4TIME_MCP_TRANSPORT` | `stdio` | `stdio` or `streamable-http`. |
-| `BILL4TIME_MCP_HOST` | `127.0.0.1` | Bind address. `127.0.0.1`, `localhost` and `::1` use the SDK's built-in Host and Origin checks. Any other value requires `BILL4TIME_MCP_ALLOWED_HOSTS`. |
-| `PORT` | `8080` | Integer port number. |
-| `BILL4TIME_MCP_ALLOWED_HOSTS` | unset | Comma-separated `Host` header values accepted on a non-loopback bind, such as `mcp.example.com:8080` or `mcp.example.com:*`. |
-| `BILL4TIME_MCP_ALLOWED_ORIGINS` | unset | Comma-separated `Origin` values accepted on a non-loopback bind, such as `https://client.example.com`. Requests without an `Origin` header are accepted. |
+| Variable                        | Default     | Purpose                                                                                                                                                  |
+| ------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BILL4TIME_MCP_TRANSPORT`       | `stdio`     | `stdio` or `streamable-http`.                                                                                                                            |
+| `BILL4TIME_MCP_HOST`            | `127.0.0.1` | Bind address. `127.0.0.1`, `localhost` and `::1` use the SDK's built-in Host and Origin checks. Any other value requires `BILL4TIME_MCP_ALLOWED_HOSTS`.  |
+| `PORT`                          | `8080`      | Integer port number.                                                                                                                                     |
+| `BILL4TIME_MCP_ALLOWED_HOSTS`   | unset       | Comma-separated `Host` header values accepted on a non-loopback bind, such as `mcp.example.com:8080` or `mcp.example.com:*`.                             |
+| `BILL4TIME_MCP_ALLOWED_ORIGINS` | unset       | Comma-separated `Origin` values accepted on a non-loopback bind, such as `https://client.example.com`. Requests without an `Origin` header are accepted. |
 
 Bill4Time credentials come from the same configuration as stdio (see [Configuration](#configuration)), never from the request.
 
@@ -327,16 +348,16 @@ Point the MCP client at `http://127.0.0.1:8080/mcp`.
 
 A failed tool call sets `isError` and returns a code, a safe explanation and a next step. For example, `NOT_FOUND: Bill4Time resource was not found. Check the requested record.` The server omits raw vendor messages, request URLs and credentials.
 
-| Code | What to do |
-| --- | --- |
-| `VALIDATION_ERROR` | Check the arguments, date format, filter or page size. |
-| `AUTH_FAILED` | Check the API key or rerun setup and restart the server. |
-| `PERMISSION_DENIED` | Check the connected account's access. |
-| `NOT_FOUND` | Verify the record ID. An empty ID lookup also produces this error. |
-| `RATE_LIMITED` | Wait for the suggested retry interval if supplied. |
-| `TIMEOUT` | Check connectivity and retry. |
-| `UNSUPPORTED` | Choose an available operation from the registry. |
-| `UPSTREAM_ERROR` | Retry later for connection, redirect, response or unexpected failures. |
+| Code                | What to do                                                             |
+| ------------------- | ---------------------------------------------------------------------- |
+| `VALIDATION_ERROR`  | Check the arguments, date format, filter or page size.                 |
+| `AUTH_FAILED`       | Check the API key or rerun setup and restart the server.               |
+| `PERMISSION_DENIED` | Check the connected account's access.                                  |
+| `NOT_FOUND`         | Verify the record ID. An empty ID lookup also produces this error.     |
+| `RATE_LIMITED`      | Wait for the suggested retry interval if supplied.                     |
+| `TIMEOUT`           | Check connectivity and retry.                                          |
+| `UNSUPPORTED`       | Choose an available operation from the registry.                       |
+| `UPSTREAM_ERROR`    | Retry later for connection, redirect, response or unexpected failures. |
 
 Requests use a 30-second timeout. The server does not retry requests or follow redirects. Unknown resources and invalid prompt arguments return sanitized protocol errors.
 

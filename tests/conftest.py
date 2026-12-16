@@ -10,6 +10,7 @@ from unittest.mock import patch
 import pytest
 import requests
 from mcp import Client
+from mcp_types import TextContent
 
 # Importing the client resolves its credential. Avoid reading a developer's store.
 with patch.dict(os.environ, BILL4TIME_API_KEY="synthetic-offline"):
@@ -107,6 +108,7 @@ def gold_adapter(monkeypatch, tool_samples):
                 )
                 result = await session.call_tool("list_clients", args)
                 assert result.is_error
+                assert isinstance(result.content[0], TextContent)
                 return result.content[0].text
 
             yield SimpleNamespace(

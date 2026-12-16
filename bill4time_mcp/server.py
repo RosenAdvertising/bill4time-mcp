@@ -9,7 +9,7 @@ from collections import Counter
 from datetime import date
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as package_version
-from typing import Annotated
+from typing import Annotated, Any
 
 from mcp import MCPError
 from mcp.server.mcpserver import MCPServer
@@ -42,8 +42,12 @@ _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 class SafeMCPServer(MCPServer):
     """Keep the SDK's schemas and sanitize tool, prompt and resource errors."""
 
-    async def call_tool(self, name, arguments, context=None):
+    async def call_tool(
+        self, name: str, arguments: dict[str, Any] | None, context=None
+    ):
         try:
+            if arguments is None:
+                raise TypeError("Tool arguments must be a mapping")
             return await super().call_tool(name, arguments, context)
         except Exception as exc:
             # Only the SDK's input errors and deliberately classified client failures
@@ -58,15 +62,7 @@ class SafeMCPServer(MCPServer):
             elif isinstance(cause, ValidationError):
                 tool = self._tool_manager.get_tool(name)
                 properties = tool.parameters.get("properties", {}) if tool else {}
-                locations = [err["loc"] for err in cause.errors(include_input=False)]
-                field = next(
-                    (loc[0] for loc in locations if loc and loc[0] in properties), None
-                )
-                if field:
-                    shape = _argument_shape(field, properties[field])
-                    text = f"VALIDATION_ERROR: Argument {field} {shape}. Check the tool arguments."
-                else:
-                    text = "VALIDATION_ERROR: Invalid arguments. Check the tool schema."
+                text = _validation_message(cause, properties)
                 logger.info("tool_call_failed reason=invalid_arguments")
             elif expected and self._tool_manager.get_tool(name) is None:
                 text = "UNSUPPORTED: Unknown tool. Choose a registered Bill4Time tool."
@@ -107,6 +103,21 @@ class SafeMCPServer(MCPServer):
             raise ResourceError("Error reading resource") from None
 
 
+def _validation_message(error: ValidationError, properties: dict) -> str:
+    """Only expose field names present in the published tool schema."""
+    for detail in error.errors(include_input=False):
+        location = detail["loc"]
+        if not location:
+            continue
+        field = location[0]
+        if isinstance(field, str) and field in properties:
+            shape = _argument_shape(field, properties[field])
+            return (
+                f"VALIDATION_ERROR: Argument {field} {shape}. Check the tool arguments."
+            )
+    return "VALIDATION_ERROR: Invalid arguments. Check the tool schema."
+
+
 def _argument_shape(field_name: str, prop: dict) -> str:
     expected = prop.get("type", "valid input")
     if expected == "integer":
@@ -136,10 +147,10 @@ def _package_version() -> str:
 
 
 READ_ONLY = ToolAnnotations(
-    readOnlyHint=True,
-    destructiveHint=False,
-    idempotentHint=True,
-    openWorldHint=True,
+    read_only_hint=True,
+    destructive_hint=False,
+    idempotent_hint=True,
+    open_world_hint=True,
 )
 
 mcp = SafeMCPServer(

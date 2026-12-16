@@ -7,7 +7,7 @@ import pytest
 import requests
 from mcp import MCPError
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp_types import INVALID_PARAMS
+from mcp_types import INVALID_PARAMS, CallToolResult, TextContent
 from test_list_contracts import StubResponse, _client_with_stub_session
 from test_spec_2026_07_28 import _post_modern, _result
 
@@ -130,7 +130,8 @@ def test_call_tool_with_none_arguments_fails_safely_without_requests(monkeypatch
     monkeypatch.setattr(server, "_client", client)
     # Call the handler directly because dispatch replaces None with an empty dict.
     result = asyncio.run(server.mcp.call_tool("list_clients", arguments=None))
-    assert result.is_error
+    assert isinstance(result, CallToolResult) and result.is_error
+    assert isinstance(result.content[0], TextContent)
     assert (
         result.content[0].text
         == "UPSTREAM_ERROR: The Bill4Time read failed. Retry later."
