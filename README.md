@@ -176,10 +176,10 @@ Server messages that say to run `bill4time-mcp-setup` mean `uv run bill4time-mcp
 
 You can also set the following environment variables.
 
-| Variable | Required | Default | Purpose |
-| --- | --- | --- | --- |
-| `BILL4TIME_API_KEY` | Yes (saved by setup) | Credential store | Bill4Time API key. |
-| `BILL4TIME_MCP_USE_KEYRING` | No | `1` | Set to `0` to skip the operating system keyring and use the environment and the `.env` file fallback. |
+| Variable                    | Required             | Default          | Purpose                                                                                               |
+| --------------------------- | -------------------- | ---------------- | ----------------------------------------------------------------------------------------------------- |
+| `BILL4TIME_API_KEY`         | Yes (saved by setup) | Credential store | Bill4Time API key.                                                                                    |
+| `BILL4TIME_MCP_USE_KEYRING` | No                   | `1`              | Set to `0` to skip the operating system keyring and use the environment and the `.env` file fallback. |
 
 ### Credential storage
 
@@ -219,7 +219,13 @@ Add this entry to Claude Desktop's `claude_desktop_config.json`. The example use
   "mcpServers": {
     "bill4time": {
       "command": "uv",
-      "args": ["run", "--locked", "--directory", "/absolute/path/to/bill4time-mcp", "bill4time-mcp"]
+      "args": [
+        "run",
+        "--locked",
+        "--directory",
+        "/absolute/path/to/bill4time-mcp",
+        "bill4time-mcp"
+      ]
     }
   }
 }

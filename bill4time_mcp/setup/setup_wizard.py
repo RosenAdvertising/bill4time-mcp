@@ -17,7 +17,13 @@ CLAUDE_DESKTOP_CONFIG = """\
   "mcpServers": {
     "bill4time": {
       "command": "uv",
-      "args": ["run", "--locked", "--directory", "/absolute/path/to/bill4time-mcp", "bill4time-mcp"]
+      "args": [
+        "run",
+        "--locked",
+        "--directory",
+        "/absolute/path/to/bill4time-mcp",
+        "bill4time-mcp"
+      ]
     }
   }
 }"""
