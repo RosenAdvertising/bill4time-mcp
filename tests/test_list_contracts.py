@@ -74,7 +74,7 @@ def test_vendor_error_reason_uses_allowlist_and_falls_back_safely() -> None:
     client.session = cast(requests.Session, ErrorSession())
     client._api_url = "https://example.invalid/keyed-secret/v1"
 
-    with pytest.raises(SafeToolFailure, match="HTTP 500: request failed") as raised:
+    with pytest.raises(SafeToolFailure, match=r"HTTP 500 \(request failed\)") as raised:
         client.list_clients()
     assert "customer@example.invalid" not in str(raised.value)
     assert "private-secret" not in str(raised.value)
@@ -109,9 +109,7 @@ def test_transport_error_does_not_chain_the_keyed_url() -> None:
     client = Bill4TimeClient.__new__(Bill4TimeClient)
     client.session = cast(requests.Session, ConnectionErrorSession())
     client._api_url = "https://example.invalid/keyed-secret-4242/v1"
-    with pytest.raises(
-        SafeToolFailure, match="connection timed out or was unavailable"
-    ) as raised:
+    with pytest.raises(SafeToolFailure, match="Could not reach Bill4Time") as raised:
         client.list_clients()
     assert raised.value.__cause__ is None
     assert raised.value.__suppress_context__ is True

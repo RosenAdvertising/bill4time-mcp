@@ -16,6 +16,9 @@ from bill4time_mcp import credentials
 # WARNING for a header-parse failure (connection.py "Failed to parse headers (url=...)"),
 # so keep its loggers quiet below ERROR.
 logging.getLogger("urllib3").setLevel(logging.ERROR)
+# Both HTTP clients log complete request URLs at INFO.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpx2").setLevel(logging.WARNING)
 
 BASE = "https://secure.bill4time.com/b4t-api"
 DEFAULT_LIST_LIMIT = 50
@@ -27,6 +30,41 @@ logger = logging.getLogger(__name__)
 
 class SafeToolFailure(ToolError):
     """A failure with deliberately safe, client-visible guidance."""
+
+    def __init__(self, message: str, *, code: str | None = None):
+        super().__init__(message)
+        self.code = code
+
+
+_HTTP_FAILURES = {
+    400: (
+        "VALIDATION_ERROR",
+        "Bill4Time rejected the request. Check the filter and arguments.",
+    ),
+    401: (
+        "AUTH_FAILED",
+        "Bill4Time authorization was rejected or expired. Reauthorize with bill4time-mcp-setup.",
+    ),
+    403: (
+        "PERMISSION_DENIED",
+        "Bill4Time denied access. Check the connected account's permissions.",
+    ),
+    404: ("NOT_FOUND", "Bill4Time resource was not found. Check the requested record."),
+    405: (
+        "UNSUPPORTED",
+        "Bill4Time does not support this request. Check the available tools.",
+    ),
+    408: ("TIMEOUT", "The Bill4Time request timed out. Retry later."),
+    422: (
+        "VALIDATION_ERROR",
+        "Bill4Time rejected the arguments. Check the filter and values.",
+    ),
+    501: (
+        "UNSUPPORTED",
+        "Bill4Time does not implement this operation. Check the available tools.",
+    ),
+    504: ("TIMEOUT", "The Bill4Time gateway timed out. Retry later."),
+}
 
 
 _SAFE_VENDOR_REASONS = {
@@ -71,13 +109,14 @@ def _retry_after_seconds(resp):
 def _json_response(resp):
     try:
         return resp.json()
-    except ValueError as exc:
+    except ValueError:
         logger.warning(
             "bill4time_response_rejected reason=non_json status=%s", resp.status_code
         )
         raise SafeToolFailure(
-            "Bill4Time returned an unreadable response. Try again later."
-        ) from exc
+            "Bill4Time returned an unreadable response. Try again later.",
+            code="UPSTREAM_ERROR",
+        ) from None
 
 
 def _apply_total_cap(data, params: dict | None):
@@ -95,7 +134,8 @@ class Bill4TimeClient:
         if not API_KEY:
             logger.error("bill4time_client_rejected reason=missing_api_key")
             raise SafeToolFailure(
-                "Missing BILL4TIME_API_KEY. Set it or run bill4time-mcp-setup. Restart the MCP server after setup."
+                "Missing BILL4TIME_API_KEY. Set it or run bill4time-mcp-setup. Restart the MCP server after setup.",
+                code="AUTH_FAILED",
             )
         self.session = requests.Session()
         self.session.headers.update({"Accept": "application/json"})
@@ -107,10 +147,17 @@ class Bill4TimeClient:
             resp = self.session.get(
                 url, params=params, timeout=REQUEST_TIMEOUT, allow_redirects=False
             )
+        except requests.Timeout:
+            logger.warning("bill4time_request_failed reason=timeout")
+            raise SafeToolFailure(
+                "The Bill4Time request timed out. Check the connection and retry.",
+                code="TIMEOUT",
+            ) from None
         except requests.RequestException:
             logger.warning("bill4time_request_failed reason=transport_error")
             raise SafeToolFailure(
-                "Bill4Time read failed because the connection timed out or was unavailable. Check the connection and retry."
+                "Could not reach Bill4Time. Check the connection and retry.",
+                code="UPSTREAM_ERROR",
             ) from None
         if resp.status_code == 429:
             retry_after = _retry_after_seconds(resp)
@@ -123,26 +170,20 @@ class Bill4TimeClient:
                 if retry_after is not None
                 else "Retry later."
             )
-            raise SafeToolFailure(f"Bill4Time rate limit reached. {hint}")
+            raise SafeToolFailure(
+                f"Bill4Time rate limit reached. {hint}", code="RATE_LIMITED"
+            )
         if not resp.ok or 300 <= resp.status_code < 400:
             logger.warning(
                 "bill4time_request_rejected reason=vendor_http_error status=%s",
                 resp.status_code,
             )
-            if resp.status_code == 401:
-                raise SafeToolFailure(
-                    "Bill4Time authorization was rejected or expired. Reauthorize with bill4time-mcp-setup."
-                )
-            if resp.status_code == 403:
-                raise SafeToolFailure(
-                    "Bill4Time access denied: the connected account lacks permission for this action (or the authorization expired; re-run bill4time-mcp-setup if so)."
-                )
-            if resp.status_code == 404:
-                raise SafeToolFailure(
-                    "Bill4Time resource was not found. Check the requested record."
-                )
+            if resp.status_code in _HTTP_FAILURES:
+                code, message = _HTTP_FAILURES[resp.status_code]
+                raise SafeToolFailure(message, code=code)
             raise SafeToolFailure(
-                f"Bill4Time returned HTTP {resp.status_code}: {_safe_vendor_reason(resp)}"
+                f"Bill4Time returned HTTP {resp.status_code} ({_safe_vendor_reason(resp)}). Retry later.",
+                code="UPSTREAM_ERROR",
             )
         data = _json_response(resp)
         if (
@@ -154,9 +195,8 @@ class Bill4TimeClient:
             and params["$filter"].startswith("id eq ")
             and params["$filter"][7:].isdigit()
         ):
-            raise SafeToolFailure(
-                "Bill4Time resource was not found. Check the requested record."
-            )
+            code, message = _HTTP_FAILURES[404]
+            raise SafeToolFailure(message, code=code)
         return _apply_total_cap(data, params)
 
     def _build_params(
@@ -171,14 +211,21 @@ class Bill4TimeClient:
         if not 1 <= top <= MAX_LIST_LIMIT:
             logger.warning("list_request_rejected reason=invalid_top")
             raise SafeToolFailure(
-                f"Argument top must be an integer from 1 to {MAX_LIST_LIMIT}."
+                f"Argument top must be an integer from 1 to {MAX_LIST_LIMIT}. Check the page size.",
+                code="VALIDATION_ERROR",
             )
         if skip < 0:
             logger.warning("list_request_rejected reason=negative_skip")
-            raise SafeToolFailure("Argument skip must be a non-negative integer.")
+            raise SafeToolFailure(
+                "Argument skip must be a non-negative integer. Start at zero.",
+                code="VALIDATION_ERROR",
+            )
         if not orderby.strip():
             logger.warning("list_request_rejected reason=missing_orderby")
-            raise SafeToolFailure("Argument orderby must be a non-empty string.")
+            raise SafeToolFailure(
+                "Argument orderby must be a non-empty string. Try 'id desc'.",
+                code="VALIDATION_ERROR",
+            )
 
         params = {"$top": top, "$orderby": orderby}
         if filter_expr:
@@ -202,11 +249,12 @@ class Bill4TimeClient:
         Raises SafeToolFailure if the format is invalid."""
         try:
             return date.fromisoformat(value).isoformat()
-        except ValueError as exc:
+        except ValueError:
             logger.warning("list_request_rejected reason=invalid_date")
             raise SafeToolFailure(
-                f"Argument {argument} must use YYYY-MM-DD format."
-            ) from exc
+                f"Argument {argument} must use YYYY-MM-DD format. Check the calendar date.",
+                code="VALIDATION_ERROR",
+            ) from None
 
     # ── Clients ───────────────────────────────────────────────────────────────
 
