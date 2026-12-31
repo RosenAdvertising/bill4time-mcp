@@ -404,3 +404,6 @@ CI runs the suite on every push and pull request to `main`.
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+Built and maintained by [Rosen Advertising](https://rosenadvertising.com/).<br>
+Ask about hosting with [DataLink](https://rosenadvertising.com/datalink/?utm_source=github&utm_medium=readme-footer&utm_campaign=bill4time-mcp).
